@@ -49,7 +49,8 @@ python caro_sync_2way_auto.py
 3. **Test Setup:**
    - Click "Test Click Center (Web)" to verify web board calibration
    - Click "Test Click Center (App)" to verify app board calibration
-   - Both should click the center position (7,7) of their respective boards
+   - Click "Detect Log Window" to scan and test Piskvork Log window access
+   - Both test clicks should hit the center position (7,7) of their respective boards
 
 ### 4. Configure Game Mode
 - **App/AI first**: Bot immediately places center move on web, then syncs moves
@@ -89,9 +90,11 @@ python caro_sync_2way_auto.py
 ## 🐛 Troubleshooting
 
 ### "Cannot access Piskvork Log window"
-- Make sure Piskvork is running
-- Open the Log window (View → Log Window)  
-- Keep the Log window visible and accessible
+- The bot now automatically scans for Piskvork Log windows
+- Use the "Detect Log Window" button to manually test and select the correct window
+- Make sure Piskvork is running with the Log window open (View → Log Window)
+- The bot will retry automatically if the window becomes temporarily unavailable
+- Check the log output for detailed window scanning results
 
 ### "Configuration Error" 
 - Calibrate all four coordinates (Web TL/BR, App TL/BR)
@@ -109,10 +112,13 @@ python caro_sync_2way_auto.py
 
 ## 💡 Tips
 
+- **New**: Use "Detect Log Window" button to test Piskvork Log access before starting
+- The bot automatically scans for available windows on startup
 - Save your configuration after calibrating coordinates
 - Use "Always on Top" to keep bot window visible
 - Monitor the log output for debugging information
 - The bot includes debounce logic to avoid false positives from animations
+- Log window detection is now robust and handles window title variations
 
 ## 🚨 Safety Notes
 

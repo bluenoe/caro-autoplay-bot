@@ -84,6 +84,10 @@ class CaroSyncBot:
         self.ai_last_idx = -1
         self.last_log_content = ""
         
+        # Piskvork log window tracking
+        self.detected_log_window = None
+        self.detected_copy_button = None
+        
         # Debounce for web moves
         self.pending_web_move = None
         self.pending_web_time = 0
@@ -183,7 +187,8 @@ class CaroSyncBot:
         
         ttk.Button(test_frame, text="Test Click Center (Web)", command=self.test_click_web).pack(side=tk.LEFT, padx=(0, 10))
         ttk.Button(test_frame, text="Test Click Center (App)", command=self.test_click_app).pack(side=tk.LEFT, padx=(0, 10))
-        ttk.Button(test_frame, text="Reset Snapshot (Web)", command=self.reset_web_snapshot).pack(side=tk.LEFT)
+        ttk.Button(test_frame, text="Reset Snapshot (Web)", command=self.reset_web_snapshot).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Button(test_frame, text="Detect Log Window", command=self.detect_log_window).pack(side=tk.LEFT)
         
         # Parameters
         param_frame = ttk.LabelFrame(main_frame, text="Parameters", padding="10")
@@ -246,6 +251,9 @@ class CaroSyncBot:
         self.root.bind('<F9>', lambda e: self.reset_web_snapshot())
         
         self.log("Bot initialized. Configure coordinates and click Start to begin.")
+        
+        # Scan for available windows on startup
+        self.scan_available_windows()
         
     def log(self, message: str):
         """Add message to log"""
@@ -408,6 +416,173 @@ class CaroSyncBot:
         else:
             self.start_sync()
             
+    def scan_available_windows(self):
+        """Scan and log all available windows for debugging"""
+        try:
+            desktop = pywinauto.Desktop(backend="win32")
+            windows = desktop.windows()
+            
+            self.log(f"[SCAN] Found {len(windows)} total windows")
+            
+            log_windows = []
+            piskvork_windows = []
+            
+            for i, window in enumerate(windows):
+                try:
+                    title = window.window_text()
+                    class_name = window.class_name()
+                    
+                    if title.strip():  # Only process windows with titles
+                        # Check for potential log windows
+                        title_lower = title.lower()
+                        if "log" in title_lower:
+                            log_windows.append(f"'{title}' (class: {class_name})")
+                        if "piskvork" in title_lower or "gomoku" in title_lower:
+                            piskvork_windows.append(f"'{title}' (class: {class_name})")
+                            
+                except Exception as e:
+                    continue
+                    
+            # Report findings
+            if log_windows:
+                self.log(f"[SCAN] Found {len(log_windows)} Log-related windows:")
+                for log_win in log_windows[:5]:  # Limit to first 5
+                    self.log(f"[SCAN]   - {log_win}")
+            else:
+                self.log("[SCAN] No Log-related windows found")
+                
+            if piskvork_windows:
+                self.log(f"[SCAN] Found {len(piskvork_windows)} Piskvork-related windows:")
+                for pisk_win in piskvork_windows:
+                    self.log(f"[SCAN]   - {pisk_win}")
+            else:
+                self.log("[SCAN] No Piskvork-related windows found")
+                
+            # Try immediate log detection
+            if log_windows or piskvork_windows:
+                try:
+                    test_content = self.get_piskvork_log()
+                    self.log(f"[SCAN] Successfully accessed Log window, content: {len(test_content)} chars")
+                except Exception as e:
+                    self.log(f"[SCAN] Could not access Log window automatically: {e}")
+                    
+        except Exception as e:
+            self.log(f"[ERROR] Failed to scan windows: {e}")
+            
+    def detect_log_window(self):
+        """Detect and list possible Piskvork Log windows"""
+        try:
+            desktop = pywinauto.Desktop(backend="win32")
+            windows = desktop.windows()
+            
+            log_candidates = []
+            
+            # Find windows containing "Log" or "Piskvork"
+            for window in windows:
+                try:
+                    title = window.window_text()
+                    if title and ("Log" in title or "Piskvork" in title):
+                        log_candidates.append((window, title, window.class_name()))
+                except Exception:
+                    continue
+                    
+            if not log_candidates:
+                messagebox.showwarning("No Log Windows", 
+                                     "No windows found containing 'Log' or 'Piskvork'.\n\n"
+                                     "Please make sure Piskvork is running and the Log window is open.")
+                self.log("[WARNING] No Piskvork Log windows detected")
+                return
+                
+            # Show selection dialog if multiple candidates
+            if len(log_candidates) == 1:
+                window, title, class_name = log_candidates[0]
+                result = messagebox.askyesno("Confirm Log Window", 
+                                           f"Found Log window:\n\n"
+                                           f"Title: '{title}'\n"
+                                           f"Class: {class_name}\n\n"
+                                           f"Use this window for log access?")
+                if result:
+                    self.test_log_window_access(window, title)
+            else:
+                # Multiple candidates - show list
+                choice_text = "Multiple Log windows found:\n\n"
+                for i, (_, title, class_name) in enumerate(log_candidates):
+                    choice_text += f"{i+1}. '{title}' (class: {class_name})\n"
+                choice_text += "\nPlease select the correct Piskvork Log window manually."
+                
+                messagebox.showinfo("Multiple Log Windows", choice_text)
+                self.log("[INFO] Multiple Log window candidates found - manual selection needed")
+                
+        except Exception as e:
+            self.log(f"[ERROR] Failed to detect log windows: {e}")
+            messagebox.showerror("Detection Error", f"Failed to detect log windows:\n{e}")
+            
+    def test_log_window_access(self, window, title):
+        """Test access to a specific log window"""
+        try:
+            self.log(f"[TEST] Testing access to window: '{title}'")
+            
+            # Try to find copy button
+            copy_button = None
+            
+            # Method 1: Direct title match
+            try:
+                copy_button = window.child_window(title="&Copy to clipboard", control_type="Button")
+                copy_button.wait("exists", timeout=2)
+                self.log("[TEST] Found copy button using direct title match")
+            except Exception:
+                pass
+                
+            # Method 2: Regex search
+            if copy_button is None:
+                try:
+                    copy_button = window.child_window(title_re=".*Copy.*", control_type="Button")
+                    copy_button.wait("exists", timeout=2)
+                    self.log("[TEST] Found copy button using regex search")
+                except Exception:
+                    pass
+                    
+            # Method 3: Search all buttons
+            if copy_button is None:
+                try:
+                    buttons = window.descendants(control_type="Button")
+                    for btn in buttons:
+                        btn_text = btn.window_text()
+                        if "Copy" in btn_text or "copy" in btn_text:
+                            copy_button = btn
+                            self.log(f"[TEST] Found copy button via search: '{btn_text}'")
+                            break
+                except Exception:
+                    pass
+                    
+            if copy_button:
+                # Test click
+                copy_button.click()
+                time.sleep(0.2)
+                
+                # Test clipboard
+                test_content = pyperclip.paste()
+                
+                # Store successful detection
+                self.detected_log_window = window
+                self.detected_copy_button = copy_button
+                
+                messagebox.showinfo("Success", 
+                                   f"Successfully accessed Log window!\n\n"
+                                   f"Window: '{title}'\n"
+                                   f"Copy button found and working.\n"
+                                   f"Clipboard content length: {len(test_content)} chars")
+                self.log(f"[SUCCESS] Log window access configured successfully")
+            else:
+                messagebox.showerror("Copy Button Not Found", 
+                                   f"Found Log window '{title}' but cannot locate Copy button.\n\n"
+                                   f"Please ensure the Log window is fully loaded.")
+                self.log(f"[ERROR] Copy button not found in window: '{title}'")
+                
+        except Exception as e:
+            self.log(f"[ERROR] Failed to test log window access: {e}")
+            messagebox.showerror("Access Test Failed", f"Failed to test log window access:\n{e}")
+            
     def validate_config(self) -> bool:
         """Validate configuration before starting"""
         self.update_config_from_gui()
@@ -430,16 +605,20 @@ class CaroSyncBot:
             
         # Check Piskvork Log window
         try:
-            self.get_piskvork_log()
-            self.log("Piskvork Log window found and accessible.")
+            test_content = self.get_piskvork_log()
+            self.log(f"Piskvork Log window found and accessible. Content length: {len(test_content)} chars")
         except Exception as e:
+            self.log(f"[WARNING] Piskvork Log window issue: {e}")
             result = messagebox.askokcancel("Piskvork Warning", 
                                           f"Cannot access Piskvork Log window:\n{e}\n\n"
-                                          "Please open Piskvork and ensure the Log window is visible.\n"
+                                          "The bot will attempt to find the Log window automatically during operation.\n\n"
+                                          "To improve detection, you can:\n"
+                                          "1. Click 'Detect Log Window' button to test\n"
+                                          "2. Ensure Piskvork Log window is open and visible\n\n"
                                           "Continue anyway?")
             if not result:
                 return False
-            self.log("[WARNING] Piskvork Log not accessible, App side will be disabled.")
+            self.log("[INFO] Continuing with automatic Log window detection during operation")
             
         return True
         
@@ -628,7 +807,14 @@ class CaroSyncBot:
             self.last_log_content = log_content
             
         except Exception as e:
-            self.log(f"[ERROR] Error checking app moves: {e}")
+            # Don't crash on log access failures - just log and retry next time
+            if "Cannot access Piskvork Log window" in str(e):
+                self.log(f"[WARNING] Log window access failed, will retry: {e}")
+                # Clear cached window to force re-detection
+                self.detected_log_window = None
+                self.detected_copy_button = None
+            else:
+                self.log(f"[ERROR] Error checking app moves: {e}")
             
     def process_app_move(self, move_idx: int, row: int, col: int):
         """Process confirmed app move"""
@@ -654,23 +840,123 @@ class CaroSyncBot:
             self.log(f"[ERROR] Error processing app move: {e}")
             
     def get_piskvork_log(self) -> str:
-        """Get log content from Piskvork Log window"""
+        """Get log content from Piskvork Log window with robust detection"""
         try:
-            # Connect to Piskvork Log window
-            app = pywinauto.Application(backend="win32")
-            window = app.connect(title="Log", class_name="#32770")
+            # Use previously detected window if available
+            if self.detected_log_window and self.detected_copy_button:
+                try:
+                    # Test if window still exists
+                    self.detected_log_window.wait("exists", timeout=1)
+                    
+                    # Click copy button
+                    self.detected_copy_button.click()
+                    time.sleep(0.1)
+                    
+                    # Get clipboard content
+                    content = pyperclip.paste()
+                    return content
+                    
+                except Exception as e:
+                    self.log(f"[WARNING] Previously detected window no longer accessible: {e}")
+                    # Clear cached window and try fresh detection
+                    self.detected_log_window = None
+                    self.detected_copy_button = None
             
-            # Find and click Copy to clipboard button
-            copy_btn = window.child_window(title="&Copy to clipboard", class_name="Button")
-            copy_btn.click()
-            
-            # Get clipboard content
-            time.sleep(0.1)  # Brief pause for clipboard
-            content = pyperclip.paste()
-            return content
+            # Fresh detection needed
+            return self._detect_and_access_log_window()
             
         except Exception as e:
             raise Exception(f"Cannot access Piskvork Log window: {e}")
+            
+    def _detect_and_access_log_window(self) -> str:
+        """Detect and access Piskvork Log window dynamically"""
+        try:
+            desktop = pywinauto.Desktop(backend="win32")
+            windows = desktop.windows()
+            
+            # Find candidate windows
+            log_candidates = []
+            
+            for window in windows:
+                try:
+                    title = window.window_text()
+                    if not title:
+                        continue
+                        
+                    # Check for Log window patterns
+                    title_lower = title.lower()
+                    if ("log" in title_lower and ("piskvork" in title_lower or "gomoku" in title_lower)) or \
+                       ("log" in title_lower and window.class_name() == "#32770") or \
+                       title == "Log":
+                        log_candidates.append((window, title))
+                        
+                except Exception:
+                    continue
+                    
+            if not log_candidates:
+                raise Exception("No Piskvork Log windows found. Please ensure Piskvork is running with Log window open.")
+                
+            # Try each candidate
+            for window, title in log_candidates:
+                try:
+                    self.log(f"[DEBUG] Trying Log window: '{title}'")
+                    
+                    # Find copy button
+                    copy_button = None
+                    
+                    # Method 1: Standard title
+                    try:
+                        copy_button = window.child_window(title="&Copy to clipboard", control_type="Button")
+                        copy_button.wait("exists", timeout=1)
+                    except Exception:
+                        pass
+                        
+                    # Method 2: Regex search
+                    if copy_button is None:
+                        try:
+                            copy_button = window.child_window(title_re=".*Copy.*", control_type="Button")
+                            copy_button.wait("exists", timeout=1)
+                        except Exception:
+                            pass
+                            
+                    # Method 3: Search all buttons
+                    if copy_button is None:
+                        try:
+                            buttons = window.descendants(control_type="Button")
+                            for btn in buttons:
+                                btn_text = btn.window_text()
+                                if "Copy" in btn_text or "copy" in btn_text.lower():
+                                    copy_button = btn
+                                    break
+                        except Exception:
+                            pass
+                            
+                    if copy_button:
+                        # Test access
+                        copy_button.click()
+                        time.sleep(0.1)
+                        
+                        content = pyperclip.paste()
+                        
+                        # Cache successful detection
+                        self.detected_log_window = window
+                        self.detected_copy_button = copy_button
+                        
+                        self.log(f"[SUCCESS] Connected to Log window: '{title}'")
+                        return content
+                    else:
+                        self.log(f"[WARNING] Copy button not found in window: '{title}'")
+                        
+                except Exception as e:
+                    self.log(f"[WARNING] Failed to access window '{title}': {e}")
+                    continue
+                    
+            # If we get here, no windows worked
+            raise Exception("Found Log window candidates but could not access Copy button. "
+                          "Please ensure the Log window is fully loaded and visible.")
+            
+        except Exception as e:
+            raise Exception(f"Log window detection failed: {e}")
             
     def parse_log_moves(self, log_content: str) -> List[Tuple[int, Tuple[int, int]]]:
         """Parse moves from Piskvork log content"""
